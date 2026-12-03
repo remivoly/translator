@@ -151,7 +151,7 @@
   <div class="field">
     <label>번역 모델</label>
     <div class="seg" id="modelSeg">
-      <button data-m="gemini-3.5-live-translate-preview">Live Translate<small>실시간 스트리밍 · 가장 빠름 (기본)</small></button>
+      <button data-m="gemini-4-live-translate">Live Translate<small>실시간 스트리밍 · 가장 빠름</small></button>
       <button data-m="gemini-4-hydrogen">Gemini 4 Hydrogen<small>문장 단위 · 정확</small></button>
       <button data-m="gemini-3.1-flash-lite">3.1 Flash-Lite<small>문장 단위 · 저렴</small></button>
       <button data-m="custom">직접 입력<small>다른 모델 ID</small></button>
@@ -184,7 +184,7 @@
   <div class="field">
     <label>청중에게 공유 (QR)</label>
     <label class="tog"><input type="checkbox" id="shareKey" checked> API 키 포함 — 받는 사람은 키 입력 없이 바로 사용</label>
-    <div class="note" id="shareNote">키가 포함된 링크는 받은 사람 누구나 그 키를 쓸 수 있습니다. 사내 공유용으로만 쓰고, 행사 후 키를 삭제하거나 새로 만드세요.</div>
+    <div class="note" id="shareNote">키가 포함된 링크는 받은 사람 누구나 그 키를 쓸 수 있습니다. 가족·사내에만 보내고, 링크가 밖으로 퍼졌으면 키를 삭제하고 새로 만들어 링크를 다시 보내세요.</div>
     <div class="row" style="margin-top:10px">
       <button class="btn primary" id="qrBtn" style="flex:1">QR 코드 보기</button>
       <button class="btn" id="copyBtn" style="flex:1">링크 복사</button>
@@ -211,8 +211,7 @@
   const FONT_STEPS = [22, 28, 34, 42, 52, 64];
   const SR = 16000, SILENCE_MS = 800, MAX_MS = 10000, MIN_VOICE_MS = 350, PREROLL_MS = 350, MAX_ENTRIES = 40;
   const API = "https://generativelanguage.googleapis.com/v1beta";
-  const DEFAULT_MODEL = "gemini-3.5-live-translate-preview";   // 기본 = Live Translate
-  const SETTINGS_VER = "2";
+  const DEFAULT_MODEL = "gemini-4-hydrogen";
 
   const $ = id => document.getElementById(id);
   const store = {
@@ -227,16 +226,17 @@
     showSrc: store.get("showSrc","1")==="1", fontIdx: +store.get("fontIdx", 1),
     speak: store.get("speak","0")==="1"
   };
-  // 이전 버전에서 저장된 모델(Hydrogen, 옛 Live ID 등)은 한 번만 기본값(Live Translate)으로 초기화
-  if (store.get("ver","") !== SETTINGS_VER) { S.model = DEFAULT_MODEL; store.set("model", S.model); store.set("ver", SETTINGS_VER); }
   const isLive = () => /live-translate/.test(S.model);
-  // 공유 링크(#k=...&t=vi)로 들어온 경우: 키·언어 받아서 저장 후 주소창에서 지움
+  // 공유 링크(#k=...&t=vi)로 들어온 경우
+  // - 키: 항상 적용하고 주소에도 남겨 둠 → 홈 화면 아이콘(아이폰은 Safari와 저장공간이 따로임)에서도 키 입력 없이 동작
+  // - 언어·모델: 그 기기(그 저장공간)에 아직 값이 없을 때만 적용 → 가족이 바꾼 언어가 다시 열 때 되돌아가지 않음
   if (location.hash.length > 1) {
     const h = new URLSearchParams(location.hash.slice(1));
+    const unset = k => store.get(k, null) === null;
     if (h.get("k")) { S.key = h.get("k"); store.set("key", S.key); }
-    if (h.get("t")) { const L = LANGS.find(l => l[1] === h.get("t")); if (L) { S.target = L[0]; store.set("target", L[0]); } }
-    if (h.get("m")) { S.model = h.get("m"); store.set("model", S.model); }
-    try { history.replaceState(null, "", location.pathname + location.search); } catch {}
+    if (h.get("t") && unset("target")) { const L = LANGS.find(l => l[1] === h.get("t")); if (L) { S.target = L[0]; store.set("target", L[0]); } }
+    if (h.get("m") && unset("model")) { S.model = h.get("m"); store.set("model", S.model); }
+    if (!h.get("k")) { try { history.replaceState(null, "", location.pathname + location.search); } catch {} }
   }
 
   // ---------- 화면 적용 ----------
@@ -322,7 +322,7 @@
     const p = new URLSearchParams();
     if ($("shareKey").checked && S.key) p.set("k", S.key);
     p.set("t", langOf(S.target)[1]);
-    p.set("m", S.model);   // 받는 폰에 예전 설정이 남아 있어도 같은 모델로 맞춤
+    if (S.model !== DEFAULT_MODEL) p.set("m", S.model);
     return location.origin + location.pathname + "#" + p.toString();
   }
   function shareBlocked(){
@@ -389,11 +389,45 @@
   const busy = () => {
     if (!running) return;
     if (live) setStatus(live.ready ? "실시간 통역 중" : "통역 서버 연결 중…", live.ready ? "listen" : "busy");
-    else setStatus(pending ? `듣는 중 · 번역 ${pending}건` : "듣는 중 — 말씀하세요", "listen");
+    else {
+      const base = isLive() ? DEFAULT_MODEL : S.model;
+      const note = (isLive() ? "Live 대신 문장 단위 · " : "") + (usedModel && usedModel !== base ? `대체 모델 ${usedModel} · ` : "");
+      setStatus(note + (pending ? `번역 ${pending}건` : "듣는 중 — 말씀하세요"), note ? "busy" : "listen");
+    }
   };
 
+  // 서버 혼잡(503 "high demand" 등) 대비:
+  // 같은 모델 1회 재시도 → 그래도 안 되면 대체 모델로 자동 전환, 혼잡했던 모델은 60초 동안 건너뜀
+  const BACKUP_MODELS = ["gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.8-flash"];
+  const coolUntil = {}, deadModel = {};
+  let usedModel = "";
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  class Busy extends Error {}
+  function sentenceModels(){
+    const base = isLive() ? DEFAULT_MODEL : S.model;   // Live가 안 될 때도 문장 단위는 기본 모델부터
+    return [base, ...BACKUP_MODELS.filter(m => m !== base)].filter(m => !deadModel[m]);
+  }
   async function translate(wavB64){
-    const model = S.model, target = S.target, lvl = fallbackLevel[model] || 0;
+    const list = sentenceModels(), now = Date.now();
+    if (!list.length) throw new Error("쓸 수 있는 모델이 없습니다 — 설정의 모델 ID를 확인하세요");
+    const fresh = list.filter(m => !(coolUntil[m] > now));
+    let lastErr = null;
+    for (const m of (fresh.length ? fresh : list)) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try { const res = await callModel(m, wavB64); usedModel = m; return res; }
+        catch(e) {
+          if (e instanceof Busy) { lastErr = e; if (attempt === 0) { await sleep(800); continue; } coolUntil[m] = Date.now() + 60000; break; }
+          if (e.notFound) { deadModel[m] = true; lastErr = e; break; }
+          throw e;   // 키 오류·한도 초과 등은 모델을 바꿔도 같으므로 바로 표시
+        }
+      }
+    }
+    if (lastErr instanceof Busy) throw new Error("Google 서버 혼잡(503)으로 모든 번역 모델이 응답하지 않습니다 — 1~2분 뒤 다시 말해 보세요");
+    throw lastErr || new Error("번역 실패");
+  }
+
+  async function callModel(model, wavB64){
+    const target = S.target, lvl = fallbackLevel[model] || 0;
     const prompt =
 `You are a live interpreter at an internal company presentation.
 Listen to the audio clip and:
@@ -411,20 +445,22 @@ ${S.terms ? "Topic and proper nouns to spell correctly: " + S.terms : ""}`;
     const think = thinkingFor(model);
     if (lvl < 1 && think) gen.thinkingConfig = think;
 
-    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 30000);
+    const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 20000);
     try {
-      const r = await fetch(`${API}/models/${encodeURIComponent(model)}:generateContent`, {
+      let r;
+      try { r = await fetch(`${API}/models/${encodeURIComponent(model)}:generateContent`, {
         method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", "x-goog-api-key": S.key },
         body: JSON.stringify({ contents: [{ role:"user", parts: [
           { text: prompt }, { inline_data: { mime_type: "audio/wav", data: wavB64 } } ] }], generationConfig: gen })
-      });
+      }); } catch(e) { if (e.name === "AbortError") throw new Busy("응답 시간 초과"); throw e; }
       const j = await r.json().catch(() => ({}));
       if (!r.ok) {
-        if (r.status === 400 && lvl < 2) { fallbackLevel[model] = lvl + 1; clearTimeout(timer); return translate(wavB64); }
+        if (r.status === 400 && lvl < 2) { fallbackLevel[model] = lvl + 1; clearTimeout(timer); return callModel(model, wavB64); }
+        if ([500, 502, 503, 504].includes(r.status)) throw new Busy(j.error?.message || ("HTTP " + r.status));
         if (r.status === 429) throw new Error("사용량 한도 초과 — 잠시 후 다시 시도하거나 유료 키를 쓰세요");
         if (r.status === 403 || r.status === 401) throw new Error("API 키를 확인하세요 (" + (j.error?.message || r.status) + ")");
-        if (r.status === 404) throw new Error(`모델 '${model}'을 찾을 수 없습니다 — 설정에서 다른 모델을 고르세요`);
+        if (r.status === 404) { const e = new Error(`모델 '${model}'을 찾을 수 없습니다 — 설정에서 다른 모델을 고르세요`); e.notFound = true; throw e; }
         throw new Error(j.error?.message || ("HTTP " + r.status));
       }
       const parts = j.candidates?.[0]?.content?.parts || [];
@@ -513,10 +549,10 @@ ${S.terms ? "Topic and proper nouns to spell correctly: " + S.terms : ""}`;
         const wasReady = L.ready; L.ready = false;
         finalize();
         if (!wasReady && ++L.fails >= 3) {
-          stop();
           const why = ev.reason || ("연결 코드 " + ev.code);
-          setStatus("통역 서버 연결 실패", "err");
-          failEntry(newEntry(), "Live Translate 연결 실패: " + why + " — API 키와 모델 이름을 확인하세요");
+          L.closed = true; live = null;   // Live 포기 → 같은 마이크로 문장 단위 번역을 계속
+          failEntry(newEntry(), "Live Translate 연결 실패(" + why + ") → 문장 단위 번역으로 자동 전환했습니다. 마이크를 껐다 켜면 Live를 다시 시도합니다.");
+          busy();
           return;
         }
         setTimeout(() => { if (running && !L.closed) connect(); }, wasReady ? 200 : 1500);   // 세션 시간 만료 등 → 자동 재연결
